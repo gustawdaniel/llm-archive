@@ -42,6 +42,14 @@ export interface CostCalculation {
 type PriceRow = [number, number, number | null, number | null, string];
 const TABLE = (LITELLM as unknown as { models: Record<string, PriceRow> }).models;
 const PROVIDER_PREFIXES = ['anthropic', 'openai', 'deepseek', 'gemini', 'xai', 'mistral', 'groq', 'openrouter'];
+const EXTENDED_PREFIXES = [
+	...PROVIDER_PREFIXES,
+	'openrouter/anthropic',
+	'openrouter/openai',
+	'openrouter/google',
+	'openrouter/deepseek',
+	'openrouter/x-ai'
+];
 const LOCAL_PRICING: ModelPricing = {
 	id: 'local', displayName: 'Local / Ollama (self-hosted)', provider: 'Local',
 	inputPricePerM: 0, cacheReadPricePerM: 0, cacheWritePricePerM: 0, outputPricePerM: 0
@@ -65,9 +73,9 @@ function toPricing(id: string, row: PriceRow): ModelPricing {
 }
 
 /**
- * Exact lookup of a model in the LiteLLM table. Tries the id as is, without a provider or
- * "models/" prefix, without a context-size suffix like "[1m]", without a date suffix, and with
- * each known provider prefix. Returns null for unknown models.
+ * Exact lookup of a model in the LiteLLM table. Handles display names (e.g. "Gemini 3.8 Flash (High)"),
+ * variant suffixes like "(Thinking)", provider prefixes, date suffixes, and preview fallbacks.
+ * Returns null for unknown models.
  */
 export function getPricingForModel(modelName?: string, platform?: string): ModelPricing | null {
 	const raw = (modelName || '').toLowerCase().trim();
@@ -76,15 +84,77 @@ export function getPricingForModel(modelName?: string, platform?: string): Model
 		return LOCAL_PRICING;
 	}
 
-	const base = raw.replace(/^models\//, '').replace(/\[[^\]]*\]$/, '');
-	const bare = base.includes('/') ? base.slice(base.indexOf('/') + 1) : base;
-	const undated = bare.replace(/-\d{8}$/, '').replace(/-latest$/, '');
-	const names = [...new Set([base, bare, undated])];
-	const candidates = [...names, ...names.flatMap(n => PROVIDER_PREFIXES.map(p => `${p}/${n}`))];
+	// 1. Direct match
+	if (TABLE[raw]) return toPricing(raw, TABLE[raw]);
 
-	for (const key of candidates) {
-		if (TABLE[key]) return toPricing(key, TABLE[key]);
+	// 2. Remove parenthetical/bracketed variants like (High), (Thinking), [1m]
+	const stripped = raw
+		.replace(/\s*\([^)]*\)/g, '')
+		.replace(/\s*\[[^\]]*\]/g, '')
+		.trim();
+
+	// 3. Slugify spaces and underscores to hyphens
+	const slug = stripped.replace(/[\s_]+/g, '-').replace(/-+/g, '-').replace(/^-+|-+$/g, '');
+
+	// 4. Strip trailing suffixes like -thinking, dates (-YYYYMMDD), -latest
+	const noThinking = slug.replace(/-thinking$/, '');
+	const undated = noThinking.replace(/-\d{8}$/, '').replace(/-latest$/, '');
+
+	// 5. Extract bare names across slashes and handle dot/dash in versions (e.g. 3-7 vs 3.7)
+	const baseForms = new Set([raw, stripped, slug, noThinking, undated]);
+	for (const b of [...baseForms]) {
+		baseForms.add(b.replace(/(\d+)-(\d+)/g, '$1.$2'));
+		baseForms.add(b.replace(/(\d+)\.(\d+)/g, '$1-$2'));
 	}
+
+	const names = new Set<string>();
+	for (const b of baseForms) {
+		if (!b) continue;
+		names.add(b);
+		names.add(b.replace(/^models\//, ''));
+		if (b.includes('/')) {
+			names.add(b.slice(b.indexOf('/') + 1));
+			names.add(b.slice(b.lastIndexOf('/') + 1));
+		}
+	}
+
+	// 6. Platform-specific prefixing
+	const plat = (platform || '').toLowerCase();
+	if (plat === 'antigravity' || plat === 'gemini') {
+		const geminiNames = [...names].filter(n => !n.startsWith('gemini-') && !n.includes('/'));
+		for (const n of geminiNames) {
+			names.add('gemini-' + n);
+		}
+	} else if (plat === 'claude_code' || plat === 'claude_web') {
+		const claudeNames = [...names].filter(n => !n.startsWith('claude-') && !n.includes('/'));
+		for (const n of claudeNames) {
+			names.add('claude-' + n);
+		}
+	}
+
+	// 7. Check exact forms first
+	for (const n of names) {
+		if (TABLE[n]) return toPricing(n, TABLE[n]);
+	}
+
+	// 8. Try with provider prefixes
+	for (const p of EXTENDED_PREFIXES) {
+		for (const n of names) {
+			const candidate = `${p}/${n}`;
+			if (TABLE[candidate]) return toPricing(candidate, TABLE[candidate]);
+		}
+	}
+
+	// 9. Fallback to preview variants
+	for (const n of names) {
+		const prev = n.endsWith('-preview') ? n : n + '-preview';
+		if (TABLE[prev]) return toPricing(prev, TABLE[prev]);
+		for (const p of EXTENDED_PREFIXES) {
+			const candidate = `${p}/${prev}`;
+			if (TABLE[candidate]) return toPricing(candidate, TABLE[candidate]);
+		}
+	}
+
 	return null;
 }
 
@@ -97,10 +167,8 @@ function formatUsd(v: number): string {
 /**
  * Cost of a token usage record.
  *
- * Providers count prompt tokens differently: Anthropic's input_tokens EXCLUDE cache reads and
- * writes, while OpenAI/DeepSeek-style input_tokens INCLUDE cached tokens. Anthropic semantics
- * are used for Anthropic models and Claude platforms; otherwise cached tokens are subtracted
- * from input when input is large enough to contain them.
+ * Providers count prompt tokens differently: Anthropic and Gemini input_tokens EXCLUDE cache reads and
+ * writes, while OpenAI/DeepSeek-style input_tokens INCLUDE cached tokens.
  */
 export function calculateTokenCost(
 	usage: any,
@@ -123,9 +191,14 @@ export function calculateTokenCost(
 	);
 
 	const plat = (platform || '').toLowerCase();
-	const anthropicSemantics = pricing?.provider === 'anthropic' || plat === 'claude_code' || plat === 'claude_web';
+	const separateCacheInput =
+		pricing?.provider === 'anthropic' ||
+		pricing?.provider === 'gemini' ||
+		plat === 'claude_code' ||
+		plat === 'claude_web' ||
+		plat === 'antigravity';
 	let cacheMissTokens = inputTokens;
-	if (!anthropicSemantics) {
+	if (!separateCacheInput) {
 		if (inputTokens >= cacheReadTokens + cacheWriteTokens) {
 			cacheMissTokens = inputTokens - cacheReadTokens - cacheWriteTokens;
 		} else if (inputTokens >= cacheReadTokens) {
@@ -135,7 +208,7 @@ export function calculateTokenCost(
 
 	const activeTokens = cacheMissTokens + outputTokens;
 	const totalTokens = Number(u.total_tokens ?? u.totalTokens ?? u.total ?? 0) ||
-		(anthropicSemantics ? inputTokens + cacheReadTokens + cacheWriteTokens + outputTokens : inputTokens + outputTokens);
+		(separateCacheInput ? inputTokens + cacheReadTokens + cacheWriteTokens + outputTokens : inputTokens + outputTokens);
 
 	const inputCost = pricing ? (cacheMissTokens / 1_000_000) * pricing.inputPricePerM : 0;
 	const cacheReadCost = pricing ? (cacheReadTokens / 1_000_000) * pricing.cacheReadPricePerM : 0;

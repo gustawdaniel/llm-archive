@@ -9,7 +9,7 @@
 
 	let conversations = $state<ConversationSummary[]>([]);
 	let selectedPlatform = $state<string>('');
-	let limit = $state(20);
+	let limit = $state(50);
 	let offset = $state(0);
 	let totalCount = $state(0);
 	let isLoading = $state(true);

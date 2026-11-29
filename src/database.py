@@ -4,7 +4,8 @@ import logging
 import re
 import time
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Union
 import asyncpg
 from .config import settings
 from .models import ChunkRecord, NormalizedConversation, SearchQuery, SearchResult
@@ -54,6 +55,54 @@ class Database:
         if self.pool:
             await self.pool.close()
             self.pool = None
+
+    async def run_migrations(self, migrations_dir: Optional[Union[str, Path]] = None) -> None:
+        """Run pending SQL migrations in alphabetical order."""
+        if not self.pool:
+            await self.connect()
+
+        candidate_paths = [
+            Path(__file__).resolve().parent.parent / "db" / "migrations",
+            Path("/app/db/migrations"),
+            Path("db/migrations"),
+        ]
+        if not migrations_dir:
+            for p in candidate_paths:
+                if p.is_dir():
+                    migrations_dir = p
+                    break
+
+        if not migrations_dir or not Path(migrations_dir).is_dir():
+            logger.warning(f"Migrations directory not found (searched {candidate_paths})")
+            return
+
+        mig_path = Path(migrations_dir)
+        sql_files = sorted(mig_path.glob("*.sql"))
+        if not sql_files:
+            return
+
+        async with self.pool.acquire() as conn:
+            await conn.execute("""
+                CREATE TABLE IF NOT EXISTS schema_migrations (
+                    version VARCHAR(255) PRIMARY KEY,
+                    applied_at TIMESTAMPTZ DEFAULT NOW()
+                );
+            """)
+            applied_rows = await conn.fetch("SELECT version FROM schema_migrations;")
+            applied = {r["version"] for r in applied_rows}
+
+            for sql_file in sql_files:
+                if sql_file.name in applied:
+                    continue
+                logger.info(f"Applying database migration: {sql_file.name}")
+                content = sql_file.read_text(encoding="utf-8")
+                async with conn.transaction():
+                    await conn.execute(content)
+                    await conn.execute(
+                        "INSERT INTO schema_migrations (version) VALUES ($1);",
+                        sql_file.name
+                    )
+                logger.info(f"Successfully applied database migration: {sql_file.name}")
 
     async def upsert_conversation(
         self,

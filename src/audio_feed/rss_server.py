@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse, Response
 from .models import PodcastEpisode
 from .aggregator import ContentCuratorAggregator
 from .scriptwriter import PodcastScriptwriter
-from .tts import PodcastTTSPipeline
+from .tts import PodcastTTSPipeline, TTSUnavailable
 
 logger = logging.getLogger("audio-rss")
 
@@ -134,11 +134,9 @@ def stream_episode(filename: str, token: Optional[str] = Query(None)):
     if token and token != PODCAST_SECRET_TOKEN:
         raise HTTPException(status_code=403, detail="Invalid token")
 
-    file_path = EPISODES_DIR / filename
-    if not file_path.exists():
-        # Auto-create fallback audio file if testing
-        pipeline = PodcastTTSPipeline(output_dir=EPISODES_DIR)
-        pipeline._write_valid_dummy_mp3(file_path)
+    file_path = (EPISODES_DIR / filename).resolve()
+    if EPISODES_DIR.resolve() not in file_path.parents or not file_path.exists():
+        raise HTTPException(status_code=404, detail="Episode not found")
 
     return FileResponse(file_path, media_type="audio/mpeg", filename=filename)
 
@@ -162,11 +160,14 @@ async def generate_daily_episode(max_items: int = 5):
     next_number = len(episodes) + 1
     title = f"Odcinek #{next_number:02d}: Podsumowanie Technologiczne ({now.strftime('%d.%m.%Y')})"
 
-    episode = await tts.render_episode(
-        episode_number=next_number,
-        title=title,
-        segments=segments
-    )
+    try:
+        episode = await tts.render_episode(
+            episode_number=next_number,
+            title=title,
+            segments=segments
+        )
+    except TTSUnavailable as e:
+        raise HTTPException(status_code=503, detail=f"Odcinek nie powstał: {e}") from e
 
     # 4. Save and index
     episodes.insert(0, episode)

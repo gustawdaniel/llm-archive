@@ -2,7 +2,7 @@ import logging
 from typing import Any, Dict, List, Optional
 
 from ..database import Database
-from ..embedder import Embedder
+from ..embedder import Embedder, EmbeddingUnavailable
 from ..models import SearchQuery, SearchResult
 
 logger = logging.getLogger("service.search")
@@ -16,7 +16,12 @@ class SearchService:
         self.embedder = embedder or Embedder()
 
     async def search(self, query: SearchQuery) -> List[SearchResult]:
-        query_embeddings = await self.embedder.embed_texts([query.query])
+        try:
+            query_embeddings = await self.embedder.embed_texts([query.query])
+        except EmbeddingUnavailable as e:
+            # Bez modelu szukamy samym pełnym tekstem — lepsze niż losowe wektory.
+            logger.warning(f"Search without semantic part: {e}")
+            query_embeddings = []
         query_vec = query_embeddings[0] if query_embeddings else None
 
         results = await self.db.hybrid_search(query, query_vec)

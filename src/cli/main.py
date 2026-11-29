@@ -192,6 +192,7 @@ from ..importers import (
     ClaudeArchiveImporter,
     GoogleTakeoutImporter,
     GenericJSONLImporter,
+    OpenWebUIArchiveImporter,
     ArchiveReconciler,
     TakeoutMasterImporter,
 )
@@ -236,7 +237,7 @@ def import_takeout(
         Path("./takeout-extracted"),
         help="Ścieżka do katalogu lub archiwum ze zrzutami Takeout"
     ),
-    platform: Optional[str] = typer.Option(None, "--platform", "-p", help="Filtruj do wybranej platformy (np. chatgpt, gemini, deepseek, claude, grok, perplexity)"),
+    platform: Optional[str] = typer.Option(None, "--platform", "-p", help="Filtruj do wybranej platformy (np. chatgpt, gemini, deepseek, claude, grok, perplexity, openwebui)"),
     limit: Optional[int] = typer.Option(None, "--limit", "-n", help="Maksymalna liczba konwersacji na platformę"),
     concurrency: int = typer.Option(5, "--concurrency", "-c", help="Liczba równolegle przetwarzanych konwersacji"),
     force: bool = typer.Option(False, "--force", "-f", help="Wymuś reindeksację bez sprawdzania hash SHA256"),
@@ -372,12 +373,12 @@ def sync_s3_command(
 
 @app.command("import-archive")
 def import_archive(
-    source_type: str = typer.Argument(..., help="Typ źródła: 'openai', 'claude', 'takeout', 'jsonl'"),
+    source_type: str = typer.Argument(..., help="Typ źródła: 'openai', 'claude', 'takeout', 'openwebui', 'jsonl'"),
     archive_path: Path = typer.Argument(..., help="Ścieżka do pliku ZIP lub JSON/JSONL"),
     platform: Optional[str] = typer.Option(None, "--platform", "-p", help="Nazwa platformy (dla formatu generic jsonl)"),
     force: bool = typer.Option(False, "--force", "-f", help="Wymuś reindeksację bez względu na hash SHA256")
 ):
-    """Importuj zrzuty GDPR (OpenAI, Claude, Google Takeout) z deduplikacją i reconciliacją."""
+    """Importuj zrzuty GDPR (OpenAI, Claude, Google Takeout, Open WebUI) z deduplikacją i reconciliacją."""
     async def _do_import():
         if not archive_path.exists():
             console.print(f"[red]Plik nie istnieje: {archive_path}[/red]")
@@ -390,10 +391,12 @@ def import_archive(
             importer = ClaudeArchiveImporter()
         elif source_norm in ("takeout", "gemini", "bard"):
             importer = GoogleTakeoutImporter()
+        elif source_norm in ("openwebui", "open-webui", "open_webui"):
+            importer = OpenWebUIArchiveImporter()
         elif source_norm == "jsonl":
             importer = GenericJSONLImporter(platform=platform or "deepseek")
         else:
-            console.print(f"[red]Nieznany typ źródła: {source_type}. Wybierz openai, claude, takeout lub jsonl.[/red]")
+            console.print(f"[red]Nieznany typ źródła: {source_type}. Wybierz openai, claude, takeout, openwebui lub jsonl.[/red]")
             raise typer.Exit(1)
 
         console.print(f"[yellow]Odczytuję i parsuję archiwum: {archive_path}...[/yellow]")
@@ -446,9 +449,10 @@ def stats():
             console.print(f"[red]Brak połączenia z PostgreSQL ({e}).[/red]")
             return
 
-        rows = await db.get_stats()
+        stats_data = await db.get_stats()
         await db.close()
 
+        rows = stats_data.get("platforms", []) if isinstance(stats_data, dict) else (stats_data or [])
         if not rows:
             console.print("[yellow]Brak danych w bazie wiedzy.[/yellow]")
             return
@@ -464,14 +468,16 @@ def stats():
         total_msgs = 0
         total_chunks = 0
 
-        for r in rows:
+        plat_rows = rows if isinstance(rows, list) else rows.get("platforms", [])
+        for r in plat_rows:
             c = r["conversations"]
             m = r["messages"]
             ch = r["chunks"]
             total_convs += c
             total_msgs += m
             total_chunks += ch
-            sync_str = r["last_sync"].strftime("%Y-%m-%d %H:%M") if r["last_sync"] else "brak"
+            ls = r.get("last_sync")
+            sync_str = ls[:16].replace("T", " ") if isinstance(ls, str) else (ls.strftime("%Y-%m-%d %H:%M") if ls else "brak")
             table.add_row(r["platform"], f"{c:,}", f"{m:,}", f"{ch:,}", sync_str)
 
         table.add_section()

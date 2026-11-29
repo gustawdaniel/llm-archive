@@ -1,0 +1,45 @@
+name: Release assets
+
+# Gotowe pliki do każdego wydania (tag v*): aplikacja Safari (macOS, podpis ad-hoc),
+# paczki Chrome i Firefox oraz demon wtyczki (`logger_server.py`, sama biblioteka
+# standardowa Pythona). Binarek nie trzymamy w gicie.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag wydania, do którego dołączyć pliki"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  safari:
+    runs-on: macos-latest
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Safari app
+        run: |
+          set -euo pipefail
+          bash extension/scripts/build-safari.sh
+          app=$(find ~/Library/Developer/Xcode/DerivedData -name "Brain LLM Sync.app" -type d -path "*/Build/Products/*" | head -n 1)
+          test -n "$app"
+          codesign --verify --deep "$app"
+          mkdir -p dist
+          ditto -c -k --keepParent "$app" "dist/Brain-LLM-Sync-safari-macos.zip"
+      - name: Browser packages and extension daemon
+        run: |
+          set -euo pipefail
+          ls extension/dist/*.zip
+          cp extension/dist/brain-llm-sync-chrome.zip extension/dist/brain-llm-sync-firefox.zip dist/
+          cp extension/logger_server.py dist/brain-llm-logger.py
+          (cd dist && shasum -a 256 * > SHA256SUMS)
+          ls -la dist
+      - name: Upload to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" dist/* --clobber

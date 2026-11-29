@@ -19,6 +19,7 @@ from ..normalizers import (
     GrokNormalizer,
     GeminiNormalizer,
     PerplexityNormalizer,
+    OpenWebUINormalizer,
     ClineNormalizer,
     OpenCodeNormalizer,
     AiderNormalizer,
@@ -31,7 +32,7 @@ from ..normalizers import (
 )
 from ..normalizers.mirror import MirrorNormalizer
 from ..chunker import SemanticChunker
-from ..embedder import Embedder
+from ..embedder import Embedder, EmbeddingUnavailable
 from ..database import Database
 from ..markdown_store import file_matches, remove_if_unchanged, write_if_changed
 from ..observability import init_error_reporting
@@ -51,30 +52,51 @@ chunker = SemanticChunker()
 embedder = Embedder()
 
 
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    try:
-        await db.connect()
-        logger.info("Connected to PostgreSQL pgvector database.")
-    except Exception as e:
-        logger.warning(f"Could not connect to PostgreSQL on startup ({e}). API running in buffer/file mode.")
+DB_RETRY_SECONDS = 10
 
-    titler_task = None
-    if db.pool and settings.ENABLE_AUTO_TITLER:
+
+async def connect_db_until_ready(app: FastAPI) -> None:
+    """Connect to PostgreSQL, retrying until it accepts connections.
+
+    The database can come up after the API (e.g. host reboot, `db` instance
+    still starting). A single attempt at startup left the API answering 503
+    until someone restarted it by hand.
+    """
+    attempt = 0
+    while not db.pool:
+        attempt += 1
+        try:
+            await db.connect()
+            logger.info("Connected to PostgreSQL pgvector database.")
+            if hasattr(db, "run_migrations"):
+                await db.run_migrations()
+        except Exception as e:
+            if attempt == 1:
+                logger.warning(f"Could not connect to PostgreSQL ({e}). Retrying every {DB_RETRY_SECONDS}s; API answers 503 until then.")
+            await asyncio.sleep(DB_RETRY_SECONDS)
+
+    if settings.ENABLE_AUTO_TITLER:
         titler = AutoTitler(db=db)
-        titler_task = asyncio.create_task(
+        app.state.titler_task = asyncio.create_task(
             titler.run_loop(interval_seconds=settings.TITLER_INTERVAL, batch_size=5)
         )
         logger.info(f"AutoTitler background worker started (interval: {settings.TITLER_INTERVAL}s).")
 
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    app.state.titler_task = None
+    connect_task = asyncio.create_task(connect_db_until_ready(app))
+
     yield
 
-    if titler_task:
-        titler_task.cancel()
-        try:
-            await titler_task
-        except asyncio.CancelledError:
-            pass
+    for task in (connect_task, app.state.titler_task):
+        if task:
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
 
     await db.close()
 
@@ -179,6 +201,9 @@ async def _background_embed_chunks(conversation_id: str, chunks: List[Any]):
                 f"Background embedding completed for conversation {conversation_id} "
                 f"({len(still_missing_texts)} newly computed, {len(texts) - len(still_missing_texts)} from cache)."
             )
+    except EmbeddingUnavailable as e:
+        # Rozmowa jest zapisana; fragmenty bez wektora nadrobi reindeksacja (only_missing).
+        logger.warning(f"Embeddings for {conversation_id} postponed: {e}")
     except Exception as e:
         logger.error(f"Error in background embedding for {conversation_id}: {e}", exc_info=True)
     finally:
@@ -232,6 +257,7 @@ async def ingest_conversation(
         "grok": GrokNormalizer(),
         "gemini": GeminiNormalizer(),
         "perplexity": PerplexityNormalizer(),
+        "openwebui": OpenWebUINormalizer(),
         "cline": ClineNormalizer(),
         "opencode": OpenCodeNormalizer(),
         "aider": AiderNormalizer(),
@@ -388,14 +414,19 @@ async def ingest_conversation(
             embeddings_status = "queued_background" if chunks_to_embed else "completed_from_cache"
         else:
             # Synchronous embedding ONLY for new/changed chunks
+            embeddings_status = "completed" if texts_to_embed else "completed_from_cache"
             if texts_to_embed:
-                embeddings = await embedder.embed_texts(texts_to_embed)
-                for c, emb in zip(chunks_to_embed, embeddings):
-                    c.embedding = emb
-                await db.save_embeddings_to_cache(texts_to_embed, embeddings)
+                try:
+                    embeddings = await embedder.embed_texts(texts_to_embed)
+                    for c, emb in zip(chunks_to_embed, embeddings):
+                        c.embedding = emb
+                    await db.save_embeddings_to_cache(texts_to_embed, embeddings)
+                except EmbeddingUnavailable as e:
+                    # Zapisujemy rozmowę bez wektorów zamiast odrzucać ingest.
+                    logger.warning(f"Ingest {req.platform}:{req.external_id} saved without embeddings: {e}")
+                    embeddings_status = "embedding_unavailable"
 
             db_id = await db.upsert_conversation(conv, md_content, rel_path, chunks)
-            embeddings_status = "completed" if texts_to_embed else "completed_from_cache"
     except Exception as e:
         logger.error(f"Database upsert error for {req.platform}:{req.external_id}: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"Database upsert failed, not persisted: {e}")

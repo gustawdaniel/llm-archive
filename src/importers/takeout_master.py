@@ -14,6 +14,7 @@ from ..normalizers import (
     GeminiNormalizer,
     GrokNormalizer,
     PerplexityNormalizer,
+    OpenWebUINormalizer,
 )
 from .extractor import ArchiveExtractor, extract_archive, find_archive_files
 
@@ -31,6 +32,7 @@ class TakeoutMasterImporter:
     - Claude AI (conversations.json) & Claude Platform (workbench prompts)
     - Grok (prod-grok-backend.json)
     - Perplexity (conversations-*.json)
+    - Open WebUI (chat-export-*.json)
     """
 
     def __init__(self, base_dir: Path, auto_extract: bool = True):
@@ -113,6 +115,14 @@ class TakeoutMasterImporter:
                 logger.info(f"Parsing Perplexity directory: {d}")
                 convs = self.parse_perplexity(d, limit=limit_per_platform)
                 results.setdefault("perplexity", []).extend(convs)
+
+        # 7. Open WebUI
+        if not target_platforms or any(p in ("openwebui", "open-webui", "open_webui") for p in target_platforms):
+            openwebui_dirs = self._find_candidate_dirs(["openwebui", "open-webui", "open_webui"])
+            for d in openwebui_dirs:
+                logger.info(f"Parsing Open WebUI directory: {d}")
+                convs = self.parse_openwebui(d, limit=limit_per_platform)
+                results.setdefault("openwebui", []).extend(convs)
 
         return results
 
@@ -320,14 +330,43 @@ class TakeoutMasterImporter:
 
         return conversations
 
+    def parse_openwebui(self, dir_path: Path, limit: Optional[int] = None) -> List[NormalizedConversation]:
+        candidates = sorted(list(dir_path.glob("*.json")))
+        normalizer = OpenWebUINormalizer()
+        conversations: List[NormalizedConversation] = []
+
+        for cfile in candidates:
+            try:
+                with open(cfile, "r", encoding="utf-8", errors="replace") as f:
+                    data = json.load(f)
+                items = data.get("chats", []) if isinstance(data, dict) and "chats" in data else (data if isinstance(data, list) else [data])
+                for raw_c in items:
+                    conv = normalizer.parse(raw_c)
+                    if conv and conv.messages:
+                        conversations.append(conv)
+                        if limit and len(conversations) >= limit:
+                            return conversations
+            except Exception as e:
+                logger.error(f"Error parsing Open WebUI file {cfile}: {e}", exc_info=True)
+
+        return conversations
+
     def _find_candidate_dirs(self, names: List[str]) -> List[Path]:
         found: List[Path] = []
-        # Check if the base directory itself matches
-        if self.base_dir.name.lower() in [n.lower() for n in names]:
+        lower_names = [n.lower() for n in names]
+        seen = set()
+
+        # 1. First check subdirectories
+        if self.base_dir.is_dir():
+            for d in self.base_dir.iterdir():
+                if d.is_dir() and d not in seen:
+                    d_lower = d.name.lower()
+                    if any(n in d_lower or d_lower in n for n in lower_names):
+                        found.append(d)
+                        seen.add(d)
+
+        # 2. If no matching subdirectories found, check if base_dir itself matches
+        if not found and any(n in self.base_dir.name.lower() or self.base_dir.name.lower() in n for n in lower_names):
             return [self.base_dir]
 
-        for name in names:
-            d = self.base_dir / name
-            if d.is_dir():
-                found.append(d)
         return found

@@ -7,6 +7,7 @@ from .deepseek import DeepSeekNormalizer
 from .grok import GrokNormalizer
 from .gemini import GeminiNormalizer
 from .perplexity import PerplexityNormalizer
+from .openwebui import OpenWebUINormalizer
 from .cline import ClineNormalizer
 from .opencode import OpenCodeNormalizer
 from .aider import AiderNormalizer
@@ -28,6 +29,7 @@ __all__ = [
     "GrokNormalizer",
     "GeminiNormalizer",
     "PerplexityNormalizer",
+    "OpenWebUINormalizer",
     "ClineNormalizer",
     "OpenCodeNormalizer",
     "AiderNormalizer",

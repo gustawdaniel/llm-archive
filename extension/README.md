@@ -1,12 +1,21 @@
-# Brain LLM Sync Browser Extension (Chrome & Firefox)
+# Brain LLM Sync Browser Extension (Chrome, Firefox & Safari)
 
-Rozszerzenie przeglądarkowe do automatycznej i okresowej synchronizacji historii czatów z serwisów webowych (**ChatGPT**, **Claude**, **DeepSeek**, **Grok**, **Google Gemini**) bezpośrednio do Twojej lokalnej bazy wiedzy Brain (`brain_knowledge` na PostgreSQL 16 + pgvector).
+Rozszerzenie przeglądarkowe do automatycznej i okresowej synchronizacji historii czatów z serwisów webowych (**ChatGPT**, **Claude**, **DeepSeek**, **Grok**, **Google Gemini**, **Perplexity**) bezpośrednio do Twojej lokalnej bazy wiedzy Brain (`brain_knowledge` na PostgreSQL 16 + pgvector).
 
-Działa w 100% natywnie zarówno w przeglądarkach **Firefox** (Gecko) jak i **Chromium** (Chrome, Brave, Edge, Opera, Arc).
+Działa w 100% natywnie w przeglądarkach **Safari** (macOS), **Firefox** (Gecko) oraz **Chromium** (Chrome, Brave, Edge, Opera, Arc).
 
 ---
 
-## 🚀 Błyskawiczna instalacja (Automatyczna dla wszystkich przeglądarek)
+## 🌐 Oficjalna instalacja z Chrome Web Store
+
+Rozszerzenie jest opublikowane i zweryfikowane w Chrome Web Store — można je zainstalować jednym kliknięciem:
+- 🔗 **Link do instalacji:** [Brain LLM Sync w Chrome Web Store](https://chromewebstore.google.com/detail/brain-llm-sync/mehkfmeloifcbdhbeojfbnledbgnlmnf)
+- ⚙️ **Panel deweloperski:** [Google Chrome DevConsole](https://chrome.google.com/webstore/devconsole/3a118145-be89-4940-8a68-fea9ccba8dd3/mehkfmeloifcbdhbeojfbnledbgnlmnf/edit)
+- **ID rozszerzenia:** `mehkfmeloifcbdhbeojfbnledbgnlmnf`
+
+---
+
+## 🚀 Błyskawiczna instalacja lokalna (Automatyczna dla wszystkich przeglądarek)
 
 Najprostszą metodą instalacji jest uruchomienie zintegrowanego instalatora:
 
@@ -51,6 +60,27 @@ Skrypt automatycznie:
 3. Kliknij **"Załaduj rozpakowane"** (*Load unpacked*).
 4. Wybierz folder:
    - `dist/chrome/` (dzięki wbudowanemu kluczowi RSA rozszerzenie ma zawsze stałe ID: `elbboflhncejfnmfjkfhilochellanjh`).
+
+---
+
+### Opcja C: Apple Safari (macOS)
+
+Safari na macOS wymaga spakowania rozszerzenia w natywną aplikację kontenerową (Safari Web Extension App):
+
+1. **Automatyczne zbudowanie na macOS**:
+   ```bash
+   ./scripts/build-safari.sh
+   ```
+   Skrypt przygotuje manifest Safari MV3 (`dist/safari`), przekonwertuje go przy pomocy narzędzia Apple `safari-web-extension-converter` do projektu Xcode i zbuduje binarkę `Brain LLM Sync.app`.
+
+2. **Włączenie w Safari**:
+   - Uruchom aplikację:
+     ```bash
+     open ~/Library/Developer/Xcode/DerivedData/Brain_LLM_Sync-*/Build/Products/Debug/Brain\ LLM\ Sync.app
+     ```
+   - W Safari wejdź w: **Ustawienia (Settings)** -> **Zaawansowane (Advanced)** -> zaznacz **"Pokaż funkcje dla programistów stron internetowych"** (*Show features for web developers*).
+   - W menu górnym Safari wybierz: **Programista (Develop)** -> zaznacz **"Zezwalaj na niepodpisane rozszerzenia"** (*Allow Unsigned Extensions*).
+   - W Safari wejdź w: **Ustawienia (Settings)** -> **Rozszerzenia (Extensions)** -> włącz **Brain LLM Sync**.
 
 ---
 

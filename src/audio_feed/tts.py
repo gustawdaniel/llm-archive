@@ -11,6 +11,10 @@ from .models import PodcastEpisode, PodcastSegment
 logger = logging.getLogger("audio-tts")
 
 
+class TTSUnavailable(RuntimeError):
+    """Synteza mowy niemożliwa (brak piper/głosu/ffmpeg albo błąd)."""
+
+
 class PodcastTTSPipeline:
     """
     Synthesizes podcast segments using Piper TTS (with models darkman for PL
@@ -93,7 +97,7 @@ class PodcastTTSPipeline:
         return None
 
     async def _synthesize_segment(self, text: str, voice: str, output_wav: Path):
-        """Synthesize text using Piper if available, or generate valid synthetic audio."""
+        """Synteza mowy przez Piper; bez Pipera albo głosu — TTSUnavailable."""
         model_path = self._resolve_model_path(voice)
         if self.piper_bin and model_path and model_path.exists():
             try:
@@ -107,10 +111,10 @@ class PodcastTTSPipeline:
                 if output_wav.exists() and output_wav.stat().st_size > 0:
                     return
             except Exception as e:
-                logger.warning(f"Piper execution failed ({e}), falling back to synthetic audio.")
-
-        # Fallback audio generation (standard 44.1kHz stereo silence/tone header so media players accept it)
-        self._write_valid_dummy_wav(output_wav, duration_sec=2)
+                raise TTSUnavailable(f"Piper nie wygenerował mowy ({type(e).__name__}: {e})") from e
+            raise TTSUnavailable("Piper nie zapisał pliku z mową.")
+        # Wcześniej zapisywaliśmy tu ciszę jako „odcinek” — feed wyglądał na działający.
+        raise TTSUnavailable(f"Brak syntezy mowy: piper={'jest' if self.piper_bin else 'brak'}, głos {voice!r} {'jest' if model_path else 'nie znaleziony'}.")
 
     async def _concatenate_audio(self, wav_files: List[Path], output_mp3: Path, title: str):
         """Use ffmpeg to concatenate and encode to mp3 with metadata if available."""
@@ -141,40 +145,9 @@ class PodcastTTSPipeline:
                 if output_mp3.exists() and output_mp3.stat().st_size > 0:
                     return
             except Exception as e:
-                logger.warning(f"ffmpeg concat failed ({e}); writing direct fallback mp3.")
-
-        # If ffmpeg is absent or failed, write a valid fallback MP3 file
-        self._write_valid_dummy_mp3(output_mp3)
-
-    def _write_valid_dummy_wav(self, file_path: Path, duration_sec: int = 1):
-        """Generate a valid minimal RIFF WAV header."""
-        sample_rate = 16000
-        num_samples = sample_rate * duration_sec
-        data_size = num_samples * 2
-        file_size = 36 + data_size
-        
-        header = bytearray()
-        header.extend(b'RIFF')
-        header.extend(file_size.to_bytes(4, 'little'))
-        header.extend(b'WAVEfmt ')
-        header.extend((16).to_bytes(4, 'little'))
-        header.extend((1).to_bytes(2, 'little'))     # PCM
-        header.extend((1).to_bytes(2, 'little'))     # Mono
-        header.extend(sample_rate.to_bytes(4, 'little'))
-        header.extend((sample_rate * 2).to_bytes(4, 'little'))
-        header.extend((2).to_bytes(2, 'little'))     # Block align
-        header.extend((16).to_bytes(2, 'little'))    # Bits per sample
-        header.extend(b'data')
-        header.extend(data_size.to_bytes(4, 'little'))
-        header.extend(b'\x00' * data_size)
-        file_path.write_bytes(header)
-
-    def _write_valid_dummy_mp3(self, file_path: Path):
-        """Generate valid minimal MP3 frames with ID3v2 header."""
-        id3 = b'ID3\x04\x00\x00\x00\x00\x00\x00'
-        # MPEG-1 Audio Layer III frame sync and padding
-        mp3_frames = b'\xff\xfb\x90\x64' + (b'\x00' * 414)
-        file_path.write_bytes(id3 + (mp3_frames * 20))
+                raise TTSUnavailable(f"ffmpeg nie złożył odcinka ({type(e).__name__}: {e})") from e
+            raise TTSUnavailable("ffmpeg nie zapisał pliku odcinka.")
+        raise TTSUnavailable("Brak ffmpeg — nie mogę złożyć odcinka.")
 
     def _create_summary_markdown(self, title: str, segments: List[PodcastSegment]) -> str:
         lines = [f"# {title}", "", "## Spis Treści Odcinka:"]

@@ -32,7 +32,10 @@ apps/llm-archive/  ── make publish ──▶   extension/ + .github/workflow
 
 The first upload creates the listing (and, in Chrome, the extension ID). Use the texts from `STORE_LISTING.md`.
 
-1. **Chrome:** [Developer Dashboard](https://chrome.google.com/webstore/devconsole) → *New item* → upload `brain-llm-sync-chrome-store.zip` → fill *Store listing*, *Privacy practices*, *Distribution* (public) → *Submit for review*. Leave *Official URL* empty: it accepts only sites verified in Google Search Console, which github.com cannot be; the repository goes in *Homepage URL* and *Support URL*. The extension ID is in the item URL.
+1. **Chrome:** **Published!**
+   - Public install URL: [Brain LLM Sync](https://chromewebstore.google.com/detail/brain-llm-sync/mehkfmeloifcbdhbeojfbnledbgnlmnf)
+   - DevConsole: [Chrome Web Store DevConsole Edit Item](https://chrome.google.com/webstore/devconsole/3a118145-be89-4940-8a68-fea9ccba8dd3/mehkfmeloifcbdhbeojfbnledbgnlmnf/edit)
+   - Extension ID: `mehkfmeloifcbdhbeojfbnledbgnlmnf`
 2. **Firefox:** [Submit a new add-on](https://addons.mozilla.org/developers/addon/submit/) → *On this site* (listed) → upload `brain-llm-sync-firefox.xpi` → source code: *No* → fill listing → submit.
 
 ## Secrets in `gustawdaniel/llm-archive` (Settings → Secrets and variables → Actions)

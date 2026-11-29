@@ -104,6 +104,9 @@ class AntigravityNormalizer(BaseNormalizer):
                 messages=[]
             )
 
+        if not project_path:
+            project_path = self._extract_antigravity_project_path(conversation_id, lines)
+
         if isinstance(lines[0], dict) and "role" in lines[0] and ("content" in lines[0] or "tool_calls" in lines[0]):
             msgs = [NormalizedMessage.model_validate(item) for item in lines]
             return NormalizedConversation(
@@ -316,6 +319,50 @@ class AntigravityNormalizer(BaseNormalizer):
                 return db_path
         return None
 
+    def _extract_antigravity_project_path(
+        self,
+        conversation_id: str,
+        lines: Optional[List[Dict[str, Any]]] = None
+    ) -> Optional[str]:
+        """Extract project starting path from SQLite session DB or transcript steps."""
+        db_path = self._find_session_db(conversation_id)
+        if db_path:
+            try:
+                conn = sqlite3.connect(f"file:{db_path}?mode=ro&immutable=1", uri=True)
+                cur = conn.cursor()
+                row = cur.execute("SELECT data FROM trajectory_metadata_blob WHERE id = 'main'").fetchone()
+                if row and row[0]:
+                    m = re.search(rb'file://(/[^/\x00-\x1f\x7f\s"\'<>]+(?:/[^/\x00-\x1f\x7f\s"\'<>]+)*)', row[0])
+                    if m:
+                        conn.close()
+                        return m.group(1).decode("utf-8", errors="ignore").rstrip("/.")
+                rows = cur.execute("SELECT step_payload FROM steps WHERE step_payload IS NOT NULL").fetchall()
+                conn.close()
+                for (p,) in rows:
+                    if p:
+                        m = re.search(rb'"Cwd":\s*"([^"]+)"', p)
+                        if m:
+                            return m.group(1).decode("utf-8", errors="ignore").rstrip("/.")
+            except Exception:
+                pass
+
+        if lines:
+            for step in lines:
+                raw_c = step.get("content") or ""
+                m = re.search(r"Active Workspaces:\s*\n-\s*([^\n\r]+)", raw_c)
+                if not m:
+                    m = re.search(r"Command Working Directory:\s*([^\n\r]+)", raw_c)
+                if m:
+                    return m.group(1).strip().rstrip("/.")
+                for tc in step.get("tool_calls") or []:
+                    args = tc.get("args") or {}
+                    for k in ("Path", "path", "Cwd", "cwd"):
+                        val = args.get(k)
+                        if isinstance(val, str) and (val.startswith("/home/") or val.startswith("/Users/")):
+                            p = Path(val.strip("\"'"))
+                            return str(p.parent if p.suffix else p).rstrip("/.")
+        return None
+
     def _recover_session_usage(self, conversation_id: str) -> Optional[Tuple[int, int, int]]:
         """Sum real (input, output, cache_read) token usage from a session's
         per-session sqlite db (step_payload protobuf field 5.9). Returns None if
@@ -352,8 +399,8 @@ class AntigravityNormalizer(BaseNormalizer):
     def _extract_antigravity_model(self, conversation_id: str) -> Optional[str]:
         if not conversation_id or conversation_id == "unknown-antigravity":
             return None
-        db_path = Path.home() / ".gemini" / "antigravity-ide" / "conversations" / f"{conversation_id}.db"
-        if not db_path.is_file():
+        db_path = self._find_session_db(conversation_id)
+        if not db_path or not db_path.is_file():
             return None
         try:
             import sqlite3

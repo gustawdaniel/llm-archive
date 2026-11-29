@@ -57,7 +57,9 @@ const ALL_LLM_URLS = [
   "https://chat.deepseek.com/*",
   "https://grok.com/*",
   "https://x.com/i/grok*",
-  "https://gemini.google.com/*"
+  "https://gemini.google.com/*",
+  "https://www.perplexity.ai/*",
+  "https://perplexity.ai/*"
 ];
 
 async function ensureDeltaSyncAlarm() {

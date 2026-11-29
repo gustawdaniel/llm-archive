@@ -128,6 +128,47 @@ async def test_mcp_server_get_stats_tool():
 
 
 @pytest.mark.asyncio
+async def test_mcp_server_get_stats_tool_dict_structure():
+    server = BrainArchiveMCPServer()
+    server.db = AsyncMock()
+    server.db.get_stats.return_value = {
+        "platforms": [
+            {
+                "platform": "antigravity",
+                "conversations": 42,
+                "messages": 1000,
+                "chunks": 500,
+                "last_sync": "2026-11-16T10:23:00.000000Z"
+            }
+        ],
+        "devices": [
+            {
+                "device": "rog",
+                "conversations": 40,
+                "last_sync": "2026-11-16T10:23:00.000000Z"
+            }
+        ],
+        "recent_syncs": []
+    }
+
+    req = {
+        "id": 7,
+        "method": "tools/call",
+        "params": {
+            "name": "get_llm_stats",
+            "arguments": {}
+        }
+    }
+
+    res = await server.handle_request(req)
+    assert "result" in res
+    content = res["result"]["content"][0]["text"]
+    assert "antigravity" in content
+    assert "42" in content
+    assert "rog" in content
+
+
+@pytest.mark.asyncio
 async def test_mcp_server_search_with_after():
     server = BrainArchiveMCPServer()
     server.db = AsyncMock()

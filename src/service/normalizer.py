@@ -10,6 +10,7 @@ from ..normalizers import (
     GeminiNormalizer,
     GrokNormalizer,
     MarkdownGenerator,
+    OpenWebUINormalizer,
     PerplexityNormalizer,
 )
 
@@ -26,6 +27,7 @@ class UnifiedNormalizer:
         "gemini": GeminiNormalizer,
         "grok": GrokNormalizer,
         "perplexity": PerplexityNormalizer,
+        "openwebui": OpenWebUINormalizer,
     }
 
     @classmethod

@@ -3,7 +3,7 @@ from starlette.testclient import TestClient
 from src.audio_feed.models import ContentSourceType, FeedItem
 from src.audio_feed.aggregator import ContentCuratorAggregator
 from src.audio_feed.scriptwriter import PodcastScriptwriter
-from src.audio_feed.tts import PodcastTTSPipeline
+from src.audio_feed.tts import PodcastTTSPipeline, TTSUnavailable
 from src.audio_feed.rss_server import app, PODCAST_SECRET_TOKEN
 
 client = TestClient(app)
@@ -53,24 +53,17 @@ def test_scriptwriter_generation():
 
 
 @pytest.mark.asyncio
-async def test_tts_rendering(tmp_path):
+async def test_tts_without_piper_fails_instead_of_writing_silence(tmp_path):
+    """Bez Pipera nie ma odcinka — wcześniej zapisywaliśmy ciszę jako gotowy plik."""
     tts = PodcastTTSPipeline(output_dir=tmp_path)
-    scriptwriter = PodcastScriptwriter()
-    items = [
-        FeedItem(
-            source=ContentSourceType.HACKER_NEWS,
-            title="SQLite WAL Benchmark",
-            url="https://example.com/wal",
-            summary="Testing high throughput writes."
-        )
-    ]
-    segments = scriptwriter.generate_episode_script(items)
-    episode = await tts.render_episode(episode_number=1, title="Test Episode #1", segments=segments)
-
-    assert episode.episode_number == 1
-    assert episode.audio_filename.endswith(".mp3")
-    assert episode.file_size_bytes > 0
-    assert (tmp_path / episode.audio_filename).exists()
+    tts.piper_bin = None
+    segments = PodcastScriptwriter().generate_episode_script([
+        FeedItem(source=ContentSourceType.HACKER_NEWS, title="SQLite WAL Benchmark",
+                 url="https://example.com/wal", summary="Testing high throughput writes.")
+    ])
+    with pytest.raises(TTSUnavailable):
+        await tts.render_episode(episode_number=1, title="Test Episode #1", segments=segments)
+    assert not list(tmp_path.glob("*.mp3"))
 
 
 def test_rss_feed_endpoints():

@@ -1,4 +1,5 @@
 import sqlite3
+from pathlib import Path
 import pytest
 from datetime import datetime, timezone
 from src.normalizers.antigravity import AntigravityNormalizer
@@ -180,4 +181,44 @@ def test_daemon_antigravity_parser(tmp_path):
     assert conv.platform == "antigravity"
     assert len(conv.messages) == 2
     assert conv.messages[0].content == "Test query for Antigravity"
+
+
+def test_antigravity_extract_project_path_from_db(tmp_path, monkeypatch):
+    import sqlite3
+    fake_gemini = tmp_path / ".gemini" / "antigravity-cli" / "conversations"
+    fake_gemini.mkdir(parents=True)
+    db_file = fake_gemini / "test-proj-conv.db"
+
+    conn = sqlite3.connect(db_file)
+    conn.execute("CREATE TABLE trajectory_metadata_blob (id TEXT PRIMARY KEY, data BLOB)")
+    conn.execute("CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_payload BLOB)")
+    payload = b"\n(\n$file:///home/user/exp/my-cool-project\x1a\x00"
+    conn.execute("INSERT INTO trajectory_metadata_blob VALUES ('main', ?)", (payload,))
+    conn.commit()
+    conn.close()
+
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    normalizer = AntigravityNormalizer()
+    lines = [
+        {"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT",
+         "status": "DONE", "created_at": "2026-11-17T12:00:00Z",
+         "content": "<USER_REQUEST>\nDo something without path in prompt\n</USER_REQUEST>"}
+    ]
+    conv = normalizer.parse(lines, metadata={"conversation_id": "test-proj-conv"})
+    assert conv.project_path == "/home/user/exp/my-cool-project"
+
+
+def test_antigravity_extract_project_path_from_lines():
+    normalizer = AntigravityNormalizer()
+    lines = [
+        {"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT",
+         "status": "DONE", "created_at": "2026-11-17T12:00:00Z",
+         "content": "<USER_REQUEST>\nrun command\n</USER_REQUEST>"},
+        {"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE",
+         "status": "DONE", "created_at": "2026-11-17T12:00:01Z",
+         "tool_calls": [{"name": "write_file", "args": {"Path": "/home/user/pro/brain/doc/test.md"}}]}
+    ]
+    conv = normalizer.parse(lines, metadata={"conversation_id": "non-existent-db-id"})
+    assert conv.project_path == "/home/user/pro/brain/doc"
+
 

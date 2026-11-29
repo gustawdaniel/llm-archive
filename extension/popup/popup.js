@@ -334,7 +334,8 @@ document.addEventListener("DOMContentLoaded", async () => {
       "deepseek.com": "content/deepseek.js",
       "grok.com": "content/grok.js",
       "x.com": "content/grok.js",
-      "gemini.google.com": "content/gemini.js"
+      "gemini.google.com": "content/gemini.js",
+      "perplexity.ai": "content/perplexity.js"
     };
 
     try {
@@ -346,7 +347,9 @@ document.addEventListener("DOMContentLoaded", async () => {
           "https://chat.deepseek.com/*",
           "https://grok.com/*",
           "https://x.com/i/grok*",
-          "https://gemini.google.com/*"
+          "https://gemini.google.com/*",
+          "https://www.perplexity.ai/*",
+          "https://perplexity.ai/*"
         ]
       });
     } catch (queryErr) {
@@ -358,7 +361,7 @@ document.addEventListener("DOMContentLoaded", async () => {
 
     if (!tabs || tabs.length === 0) {
       statusMsg.className = "footer error";
-      statusMsg.textContent = "Brak kart AI (otwórz ChatGPT, Claude, DeepSeek, Grok lub Gemini).";
+      statusMsg.textContent = "Brak kart AI (otwórz ChatGPT, Claude, DeepSeek, Grok, Gemini lub Perplexity).";
       return;
     }
 
@@ -440,12 +443,13 @@ document.addEventListener("DOMContentLoaded", async () => {
       "claude.ai",
       "chat.deepseek.com",
       "grok.com",
-      "gemini.google.com"
+      "gemini.google.com",
+      "perplexity.ai"
     ].some((domain) => currentTab.url.includes(domain));
 
     if (!isLlmTab) {
       statusMsg.className = "footer error";
-      statusMsg.textContent = "Przejdź najpierw na kartę czatu AI (np. ChatGPT, Claude, Gemini), aby uruchomić pełny eksport.";
+      statusMsg.textContent = "Przejdź najpierw na kartę czatu AI (np. ChatGPT, Claude, Gemini, Perplexity), aby uruchomić pełny eksport.";
       return;
     }
 

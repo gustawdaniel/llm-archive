@@ -45,6 +45,7 @@ def test_extension_build_and_manifests():
         assert "content/chatgpt.js" in namelist
         assert "content/claude.js" in namelist
         assert "content/gemini.js" in namelist
+        assert "content/perplexity.js" in namelist
         assert "icons/icon-128.png" in namelist
 
     with zipfile.ZipFile(firefox_xpi, "r") as zf:
@@ -53,6 +54,7 @@ def test_extension_build_and_manifests():
         assert "background.js" in namelist
         assert "content/chatgpt.js" in namelist
         assert "content/gemini.js" in namelist
+        assert "content/perplexity.js" in namelist
         assert "icons/icon-128.png" in namelist
 
 

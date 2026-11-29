@@ -4,7 +4,7 @@
 	import RamIcon from './RamIcon.svelte';
 	import { calculateTokenCost, formatCompactTokens, formatFullTokens } from '$lib/pricing';
 
-	let { message, modelName = '' }: { message: ConversationMessage; modelName?: string } = $props();
+	let { message, modelName = '', platform = '' }: { message: ConversationMessage; modelName?: string; platform?: string } = $props();
 
 	let copied = $state(false);
 	let showRawJson = $state(false);
@@ -60,7 +60,7 @@
 		if (!usage.input_tokens && !usage.output_tokens && !usage.inputTokens && !usage.outputTokens && !usage.total_tokens && !usage.input && !usage.output && !usage.total) {
 			return null;
 		}
-		return calculateTokenCost(usage, modelName);
+		return calculateTokenCost(usage, modelName, platform);
 	});
 
 	const roleConfig = $derived.by(() => {

@@ -86,6 +86,18 @@
 			bg: 'rgba(139, 92, 246, 0.12)',
 			border: 'rgba(139, 92, 246, 0.35)'
 		},
+		openwebui: {
+			label: 'Open WebUI',
+			color: '#0ea5e9',
+			bg: 'rgba(14, 165, 233, 0.12)',
+			border: 'rgba(14, 165, 233, 0.35)'
+		},
+		perplexity: {
+			label: 'Perplexity',
+			color: '#2dd4bf',
+			bg: 'rgba(45, 212, 191, 0.12)',
+			border: 'rgba(45, 212, 191, 0.35)'
+		},
 		goose: {
 			label: 'Goose',
 			color: '#14b8a6',

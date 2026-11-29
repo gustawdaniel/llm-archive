@@ -534,7 +534,7 @@
 			{:else}
 				<div class="chat-feed">
 					{#each visibleMessages as msg (msg.step_index)}
-						<ChatMessage message={msg} modelName={conversation.model} />
+						<ChatMessage message={msg} modelName={conversation.model} platform={conversation.platform} />
 					{/each}
 				</div>
 				{#if visibleCount < filteredMessages.length}

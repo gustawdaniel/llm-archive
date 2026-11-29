@@ -20,6 +20,7 @@ EXT_NAME = "Brain LLM Sync"
 DIST_DIR = os.path.join(EXT_DIR, "dist")
 CHROME_DIR = os.path.join(DIST_DIR, "chrome")
 FIREFOX_DIR = os.path.join(DIST_DIR, "firefox")
+SAFARI_DIR = os.path.join(DIST_DIR, "safari")
 
 def copy_assets(dest_dir):
     os.makedirs(dest_dir, exist_ok=True)
@@ -110,13 +111,14 @@ def build(bump_part=None):
     version = base_manifest.get("version", "unknown")
     base_manifest["name"] = EXT_NAME
 
-    print(f"=== Building {EXT_NAME} v{version} (Chrome & Firefox) ===")
+    print(f"=== Building {EXT_NAME} v{version} (Chrome, Firefox & Safari) ===")
 
     # 1. Clean dist
     if os.path.exists(DIST_DIR):
         shutil.rmtree(DIST_DIR)
     os.makedirs(CHROME_DIR, exist_ok=True)
     os.makedirs(FIREFOX_DIR, exist_ok=True)
+    os.makedirs(SAFARI_DIR, exist_ok=True)
 
     # 3. Build Chrome Target
     copy_assets(CHROME_DIR)
@@ -163,10 +165,29 @@ def build(bump_part=None):
         json.dump(firefox_manifest, f, indent=2)
     print("  [Firefox] Manifest V3 generated -> dist/firefox/manifest.json")
 
-    # 5. Pack ZIP & XPI
-    create_zip(CHROME_DIR, os.path.join(DIST_DIR, "brain-llm-sync-chrome.zip"))
+    # 5. Build Safari Target (clean MV3 compatible with Apple safari-web-extension-converter)
+    copy_assets(SAFARI_DIR)
+    safari_manifest = dict(base_manifest)
+    safari_manifest.pop("browser_specific_settings", None)
+    safari_manifest["background"] = {
+        "service_worker": "background.js"
+    }
+    # Safari does not support world: MAIN in content_scripts
+    safari_cs = []
+    for cs in base_manifest.get("content_scripts", []):
+        if cs.get("world") == "MAIN":
+            continue
+        safari_cs.append(cs)
+    safari_manifest["content_scripts"] = safari_cs
+    with open(os.path.join(SAFARI_DIR, "manifest.json"), "w", encoding="utf-8") as f:
+        json.dump(safari_manifest, f, indent=2)
+    print("  [Safari] Manifest V3 generated -> dist/safari/manifest.json")
 
-    # 5b. Pack Chrome Web Store release (MUST NOT contain "key" field in manifest)
+    # 6. Pack ZIP & XPI
+    create_zip(CHROME_DIR, os.path.join(DIST_DIR, "brain-llm-sync-chrome.zip"))
+    create_zip(SAFARI_DIR, os.path.join(DIST_DIR, "brain-llm-sync-safari.zip"))
+
+    # 6b. Pack Chrome Web Store release (MUST NOT contain "key" field in manifest)
     chrome_store_dir = os.path.join(DIST_DIR, "chrome-store")
     copy_assets(chrome_store_dir)
     chrome_store_manifest = dict(chrome_manifest)
@@ -182,10 +203,12 @@ def build(bump_part=None):
     print("\n=== Build Complete ===")
     print(f"  Chrome unpacked:     {CHROME_DIR}")
     print(f"  Firefox unpacked:    {FIREFOX_DIR}")
+    print(f"  Safari unpacked:     {SAFARI_DIR}")
     print(f"  Chrome dev zip:      {os.path.join(DIST_DIR, 'brain-llm-sync-chrome.zip')}")
     print(f"  Chrome store zip:    {os.path.join(DIST_DIR, 'brain-llm-sync-chrome-store.zip')}")
     print(f"  Firefox XPI:         {os.path.join(DIST_DIR, 'brain-llm-sync-firefox.xpi')}")
     print(f"  Firefox store zip:   {os.path.join(DIST_DIR, 'brain-llm-sync-firefox.zip')}")
+    print(f"  Safari dev zip:      {os.path.join(DIST_DIR, 'brain-llm-sync-safari.zip')}")
 
 if __name__ == "__main__":
     import sys

@@ -8,6 +8,7 @@ from src.importers import (
     ClaudeArchiveImporter,
     GoogleTakeoutImporter,
     GenericJSONLImporter,
+    OpenWebUIArchiveImporter,
     ArchiveReconciler,
 )
 
@@ -207,4 +208,122 @@ def test_takeout_master_importer():
         assert "deepseek" in results
         assert len(results["deepseek"]) == 1
         assert results["deepseek"][0].external_id == "ds-1"
+
+
+def test_openwebui_importer_json():
+    with tempfile.TemporaryDirectory() as tmpdir:
+        json_path = Path(tmpdir) / "chat-export.json"
+        sample_data = [
+            {
+                "id": "openwebui-chat-1",
+                "title": "Open WebUI Test Chat",
+                "created_at": 1790947818,
+                "updated_at": 1790951091,
+                "chat": {
+                    "models": ["gpt-4o-mini"],
+                    "history": {
+                        "currentId": "m-2",
+                        "messages": {
+                            "m-1": {
+                                "id": "m-1",
+                                "parentId": None,
+                                "role": "user",
+                                "content": "Hello Open WebUI",
+                                "timestamp": 1790947818
+                            },
+                            "m-2": {
+                                "id": "m-2",
+                                "parentId": "m-1",
+                                "role": "assistant",
+                                "content": "Hello! How can I help?",
+                                "timestamp": 1790947825,
+                                "models": ["gpt-4o-mini"]
+                            }
+                        }
+                    }
+                }
+            }
+        ]
+        json_path.write_text(json.dumps(sample_data), encoding="utf-8")
+
+        importer = OpenWebUIArchiveImporter()
+        convs = importer.parse_archive(json_path)
+
+        assert len(convs) == 1
+        conv = convs[0]
+        assert conv.platform == "openwebui"
+        assert conv.external_id == "openwebui-chat-1"
+        assert conv.title == "Open WebUI Test Chat"
+        assert conv.model == "gpt-4o-mini"
+        assert len(conv.messages) == 2
+        assert conv.messages[0].role == "user"
+        assert conv.messages[0].content == "Hello Open WebUI"
+        assert conv.messages[1].role == "assistant"
+        assert conv.messages[1].content == "Hello! How can I help?"
+
+
+def test_openwebui_importer_zip_synthetic():
+    with tempfile.TemporaryDirectory() as tmpdir:
+        zip_path = Path(tmpdir) / "chat-export.zip"
+        synthetic_data = [
+            {
+                "id": "synthetic-openwebui-conv",
+                "title": "Synthetic Open WebUI Chat",
+                "created_at": 1770000000,
+                "updated_at": 1770000100,
+                "chat": {
+                    "models": ["synthetic-model-v1"],
+                    "history": {
+                        "currentId": "msg-3",
+                        "messages": {
+                            "msg-1": {
+                                "id": "msg-1",
+                                "parentId": None,
+                                "role": "user",
+                                "content": "Synthetic question 1",
+                                "timestamp": 1770000000
+                            },
+                            "msg-2": {
+                                "id": "msg-2",
+                                "parentId": "msg-1",
+                                "role": "assistant",
+                                "content": "Synthetic answer 1",
+                                "timestamp": 1770000010,
+                                "models": ["synthetic-model-v1"]
+                            },
+                            "msg-3": {
+                                "id": "msg-3",
+                                "parentId": "msg-2",
+                                "role": "user",
+                                "content": "Synthetic follow-up question",
+                                "timestamp": 1770000050
+                            },
+                            "orphan-branch": {
+                                "id": "orphan-branch",
+                                "parentId": "msg-1",
+                                "role": "assistant",
+                                "content": "Dead branch response that should be excluded",
+                                "timestamp": 1770000020
+                            }
+                        }
+                    }
+                }
+            }
+        ]
+
+        with zipfile.ZipFile(zip_path, "w") as z:
+            z.writestr("chat-export.json", json.dumps(synthetic_data))
+
+        importer = OpenWebUIArchiveImporter()
+        convs = importer.parse_archive(zip_path)
+
+        assert len(convs) == 1
+        conv = convs[0]
+        assert conv.platform == "openwebui"
+        assert conv.external_id == "synthetic-openwebui-conv"
+        assert conv.model == "synthetic-model-v1"
+        assert len(conv.messages) == 3
+        # Ensure dead branch is eliminated and active path is preserved
+        assert [m.external_id for m in conv.messages] == ["msg-1", "msg-2", "msg-3"]
+
 

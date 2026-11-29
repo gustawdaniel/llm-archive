@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Brain LLM Sync",
   "version": "1.0.23",
-  "description": "Background sync of ChatGPT, Claude, DeepSeek, Grok and Gemini conversations to personal Brain knowledge base.",
+  "description": "Background sync of ChatGPT, Claude, DeepSeek, Grok, Gemini and Perplexity conversations to personal Brain knowledge base.",
   "permissions": [
     "storage",
     "alarms",
@@ -16,10 +16,15 @@
     "https://chat.deepseek.com/*",
     "https://grok.com/*",
     "https://gemini.google.com/*",
+    "https://www.perplexity.ai/*",
+    "https://perplexity.ai/*",
     "http://localhost/*",
     "http://127.0.0.1/*",
     "http://localhost:*/*",
-    "http://127.0.0.1:*/*"
+    "http://127.0.0.1:*/*",
+    "http://ams/*",
+    "http://100.*/*",
+    "http://*/*"
   ],
   "browser_specific_settings": {
     "gecko": {
@@ -108,6 +113,16 @@
       ],
       "js": [
         "content/gemini.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://www.perplexity.ai/*",
+        "https://perplexity.ai/*"
+      ],
+      "js": [
+        "content/perplexity.js"
       ],
       "run_at": "document_idle"
     }

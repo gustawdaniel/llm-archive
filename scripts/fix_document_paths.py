@@ -24,7 +24,7 @@ Tag urządzenia (`-apps`, `-mac`, `-rog`) jest zachowywany z dotychczasowej
 ścieżki: mówi, która maszyna napisała notatkę, a nie kim jesteśmy teraz.
 
 Domyślnie dry-run. Uruchamiać w kontenerze `apps`, jako użytkownik `brain`
-(inaczej pliki w /var/lib/brain/doc wyjdą root-owned):
+(inaczej pliki w ~/brain/doc wyjdą root-owned):
 
     set -a && . /etc/brain/llm-archive.env && set +a
     .venv/bin/python scripts/fix_document_paths.py          # podgląd
@@ -106,7 +106,7 @@ async def main() -> int:
     args = parser.parse_args()
 
     dsn = os.getenv("DATABASE_URL")
-    root = Path(os.getenv("MARKDOWN_EXPORT_DIR", "/var/lib/brain/doc/llm-archive"))
+    root = Path(os.getenv("MARKDOWN_EXPORT_DIR", "~/brain/doc/llm-archive"))
     if not dsn:
         print("BŁĄD: brak DATABASE_URL", file=sys.stderr)
         return 2

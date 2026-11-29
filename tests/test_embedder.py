@@ -1,6 +1,6 @@
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
-from src.embedder import Embedder
+from src.embedder import Embedder, EmbeddingUnavailable
 from src.models import ChunkRecord, NormalizedConversation, NormalizedMessage
 from datetime import datetime, timezone
 from starlette.testclient import TestClient
@@ -10,26 +10,28 @@ client = TestClient(app)
 
 
 @pytest.mark.asyncio
-async def test_embedder_dummy_deterministic():
-    embedder = Embedder(provider="dummy", dim=1024)
-    v1 = await embedder.embed_texts(["Witaj świecie"])
-    v2 = await embedder.embed_texts(["Witaj świecie"])
-    v3 = await embedder.embed_texts(["Inny tekst"])
-
-    assert len(v1) == 1
-    assert len(v1[0]) == 1024
-    assert v1 == v2
-    assert v1 != v3
+async def test_embedder_without_model_raises_instead_of_faking():
+    """Brak modelu = wyjątek, nigdy pseudo-wektory (trafiały do bazy i cache)."""
+    embedder = Embedder(provider="ollama", dim=1024)
+    with patch.object(embedder, "_embed_ollama", new_callable=AsyncMock) as mock_ollama:
+        mock_ollama.side_effect = ConnectionError("all workers down")
+        with pytest.raises(EmbeddingUnavailable):
+            await embedder.embed_texts(["Witaj świecie"])
+    with pytest.raises(EmbeddingUnavailable):
+        await Embedder(provider="brak", dim=8).embed_texts(["x"])
 
 
 @pytest.mark.asyncio
 async def test_embedder_batching():
-    embedder = Embedder(provider="dummy", dim=128)
+    embedder = Embedder(provider="ollama", dim=128)
     texts = [f"Text line {i}" for i in range(125)]
-    results = await embedder.embed_texts(texts, batch_size=50)
+    with patch.object(embedder, "_embed_ollama", new_callable=AsyncMock) as mock_ollama:
+        mock_ollama.side_effect = lambda batch: [[0.1] * 128 for _ in batch]
+        results = await embedder.embed_texts(texts, batch_size=50)
 
     assert len(results) == 125
     assert len(results[0]) == 128
+    assert mock_ollama.call_count == 3
 
 
 @pytest.mark.asyncio

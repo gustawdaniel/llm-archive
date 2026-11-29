@@ -1,10 +1,13 @@
-import hashlib
 import logging
 from typing import List, Optional
 import httpx
 from .config import settings
 
 logger = logging.getLogger(__name__)
+
+
+class EmbeddingUnavailable(RuntimeError):
+    """Brak prawdziwych embeddingów (model offline, brak dostawcy)."""
 
 
 class Embedder:
@@ -105,32 +108,33 @@ class Embedder:
         }
 
     async def embed_texts(self, texts: List[str], batch_size: int = 50) -> List[List[float]]:
+        """Prawdziwe embeddingi albo wyjątek `EmbeddingUnavailable` — nigdy atrapa.
+
+        Wcześniej przy niedostępnym modelu zwracaliśmy wektory z hasha tekstu: trafiały
+        do bazy i do cache embeddingów, a wyszukiwanie semantyczne po cichu zwracało
+        przypadkowe wyniki — także po powrocie modelu (cache). Brak wektora jest
+        uczciwszy: fragment czeka na reindeksację, a wyszukiwanie używa pełnego tekstu.
+        """
         if not texts:
             return []
 
         all_embeddings: List[List[float]] = []
         for i in range(0, len(texts), batch_size):
             batch = texts[i:i + batch_size]
-            if self.provider == "ollama":
-                try:
+            try:
+                if self.provider == "ollama":
                     embs = await self._embed_ollama(batch)
-                    if len(embs) == len(batch):
-                        all_embeddings.extend(embs)
-                        continue
-                except Exception as e:
-                    logger.warning(f"All Ollama workers failed ({e}), falling back to dummy/hash embedder.")
-                all_embeddings.extend([self._dummy_embed(t) for t in batch])
-
-            elif self.provider == "openai" and self.openai_key:
-                try:
+                elif self.provider == "openai" and self.openai_key:
                     embs = await self._embed_openai(batch)
-                    all_embeddings.extend(embs)
-                except Exception as e:
-                    logger.warning(f"OpenAI embedding failed ({e}), falling back to dummy/hash embedder.")
-                    all_embeddings.extend([self._dummy_embed(t) for t in batch])
-
-            else:
-                all_embeddings.extend([self._dummy_embed(t) for t in batch])
+                else:
+                    raise EmbeddingUnavailable(f"Brak dostawcy embeddingów (provider={self.provider!r}).")
+            except EmbeddingUnavailable:
+                raise
+            except Exception as e:
+                raise EmbeddingUnavailable(f"Model embeddingów niedostępny ({type(e).__name__}: {e})") from e
+            if len(embs) != len(batch):
+                raise EmbeddingUnavailable(f"Model zwrócił {len(embs)} wektorów na {len(batch)} tekstów.")
+            all_embeddings.extend(embs)
 
         return all_embeddings
 
@@ -194,12 +198,4 @@ class Embedder:
             data = resp.json().get("data", [])
             return [item["embedding"] for item in data]
 
-    def _dummy_embed(self, text: str) -> List[float]:
-        """Fast deterministic pseudo-embedding for testing or when local models are offline."""
-        import random
-        seed = int(hashlib.md5(text.encode("utf-8")).hexdigest()[:16], 16)
-        rng = random.Random(seed)
-        vec = [rng.uniform(-1.0, 1.0) for _ in range(self.dim)]
-        norm = sum(x * x for x in vec) ** 0.5 or 1.0
-        return [round(x / norm, 6) for x in vec]
 

@@ -123,11 +123,20 @@ class GooseNormalizer(BaseNormalizer):
         updated_at = _parse_ts(session_dict.get("updated_at")) or started_at
 
         # Tokens & Cost
-        input_tokens = session_dict.get("input_tokens") or session_dict.get("accumulated_input_tokens") or 0
-        output_tokens = session_dict.get("output_tokens") or session_dict.get("accumulated_output_tokens") or 0
-        cache_read = session_dict.get("cache_read_tokens") or session_dict.get("accumulated_cache_read_tokens") or 0
-        cache_write = session_dict.get("cache_write_tokens") or session_dict.get("accumulated_cache_write_tokens") or 0
-        total_tokens = session_dict.get("total_tokens") or session_dict.get("accumulated_total_tokens") or (input_tokens + output_tokens + cache_read + cache_write)
+        # In Goose, sessions table contains accumulated_* (totals across all turns in the session)
+        # as well as input_tokens/output_tokens (snapshot of the last single turn context).
+        # We must prioritize accumulated_* for the conversation-wide summary.
+        acc_in = session_dict.get("accumulated_input_tokens")
+        acc_out = session_dict.get("accumulated_output_tokens")
+        acc_tot = session_dict.get("accumulated_total_tokens")
+        acc_cr = session_dict.get("accumulated_cache_read_tokens")
+        acc_cw = session_dict.get("accumulated_cache_write_tokens")
+
+        input_tokens = acc_in if (acc_in is not None and acc_in > 0) else (session_dict.get("input_tokens") or 0)
+        output_tokens = acc_out if (acc_out is not None and acc_out > 0) else (session_dict.get("output_tokens") or 0)
+        cache_read = acc_cr if (acc_cr is not None and acc_cr > 0) else (session_dict.get("cache_read_tokens") or 0)
+        cache_write = acc_cw if (acc_cw is not None and acc_cw > 0) else (session_dict.get("cache_write_tokens") or 0)
+        total_tokens = acc_tot if (acc_tot is not None and acc_tot > 0) else (session_dict.get("total_tokens") or (input_tokens + output_tokens + cache_read + cache_write))
         cost_usd = session_dict.get("accumulated_cost") or 0.0
 
         # Pass 1: Collect tool responses by toolRequest call id
@@ -251,6 +260,31 @@ class GooseNormalizer(BaseNormalizer):
             if not raw_content and not tool_calls and not reasoning_content:
                 continue
 
+            # Parse token usage for the message from metadata_json or tokens field
+            msg_token_usage: Dict[str, int] = {}
+            meta_raw = m.get("metadata_json") or {}
+            if isinstance(meta_raw, str):
+                try:
+                    meta_raw = json.loads(meta_raw)
+                except Exception:
+                    meta_raw = {}
+            if isinstance(meta_raw, dict):
+                u = meta_raw.get("usage")
+                if isinstance(u, dict):
+                    in_tok = u.get("inputTokens") or u.get("input_tokens") or 0
+                    out_tok = u.get("outputTokens") or u.get("output_tokens") or 0
+                    c_read = u.get("cacheReadTokens") or u.get("cache_read_tokens") or 0
+                    c_write = u.get("cacheWriteTokens") or u.get("cache_write_tokens") or 0
+                    tot_tok = u.get("totalTokens") or u.get("total_tokens") or (in_tok + out_tok)
+                    if in_tok or out_tok or tot_tok:
+                        msg_token_usage = {
+                            "input_tokens": int(in_tok),
+                            "output_tokens": int(out_tok),
+                            "cache_read_tokens": int(c_read),
+                            "cache_write_tokens": int(c_write),
+                            "total_tokens": int(tot_tok),
+                        }
+
             created_ts = m.get("created_timestamp")
             msg_time = (
                 datetime.fromtimestamp(float(created_ts), timezone.utc)
@@ -267,13 +301,29 @@ class GooseNormalizer(BaseNormalizer):
                     content=raw_content,
                     reasoning_content=reasoning_content,
                     tool_calls=tool_calls,
-                    token_usage={},
+                    token_usage=msg_token_usage,
                     created_at=msg_time,
                 )
             )
 
         if norm_messages and norm_messages[-1].created_at > updated_at:
             updated_at = norm_messages[-1].created_at
+
+        # Fallback to sum of message tokens if session totals are not present
+        msg_in = sum(m.token_usage.get("input_tokens", 0) for m in norm_messages)
+        msg_out = sum(m.token_usage.get("output_tokens", 0) for m in norm_messages)
+        msg_cr = sum(m.token_usage.get("cache_read_tokens", 0) for m in norm_messages)
+        msg_cw = sum(m.token_usage.get("cache_write_tokens", 0) for m in norm_messages)
+        if not input_tokens and msg_in:
+            input_tokens = msg_in
+        if not output_tokens and msg_out:
+            output_tokens = msg_out
+        if not cache_read and msg_cr:
+            cache_read = msg_cr
+        if not cache_write and msg_cw:
+            cache_write = msg_cw
+        if not total_tokens and (msg_in or msg_out):
+            total_tokens = msg_in + msg_out
 
         # Conversation token summary
         token_summary = None
@@ -287,7 +337,7 @@ class GooseNormalizer(BaseNormalizer):
             }
 
         last_asst = next((m for m in reversed(norm_messages) if m.role == "assistant"), None)
-        if last_asst and token_summary:
+        if last_asst and token_summary and not last_asst.token_usage:
             last_asst.token_usage = token_summary.copy()
 
         raw_meta = {

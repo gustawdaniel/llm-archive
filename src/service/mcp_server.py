@@ -7,7 +7,7 @@ from typing import Any, Dict, List, Optional
 
 from ..config import settings
 from ..database import Database
-from ..embedder import Embedder
+from ..embedder import Embedder, EmbeddingUnavailable
 from ..models import SearchQuery
 
 logging.basicConfig(level=logging.ERROR, stream=sys.stderr)
@@ -109,8 +109,15 @@ class BrainArchiveMCPServer:
             }
 
         elif method == "tools/call":
-            tool_name = params.get("name")
-            args = params.get("arguments", {})
+            tool_name = params.get("name") if isinstance(params, dict) else None
+            args = params.get("arguments", {}) if isinstance(params, dict) else {}
+            if isinstance(args, str):
+                try:
+                    args = json.loads(args)
+                except Exception:
+                    args = {}
+            elif not isinstance(args, dict):
+                args = {}
 
             if tool_name == "search_llm_history":
                 query_str = args.get("query", "")
@@ -123,7 +130,10 @@ class BrainArchiveMCPServer:
 
                 query_vec = None
                 if query_str:
-                    embs = await self.embedder.embed_texts([query_str])
+                    try:
+                        embs = await self.embedder.embed_texts([query_str])
+                    except EmbeddingUnavailable:
+                        embs = []  # samo wyszukiwanie pełnotekstowe
                     if embs:
                         query_vec = embs[0]
 
@@ -176,18 +186,44 @@ class BrainArchiveMCPServer:
                     await self.initialize_db()
 
                 stats = await self.db.get_stats()
+                platforms = stats.get("platforms", []) if isinstance(stats, dict) else (stats or [])
+                devices = stats.get("devices", []) if isinstance(stats, dict) else []
+
                 lines = ["### Statystyki Brain LLM Archive:\n"]
                 lines.append("| Platforma | Konwersacje | Wiadomości | Chunki | Ostatnia Sync |")
                 lines.append("| :--- | :--- | :--- | :--- | :--- |")
                 total_c, total_m, total_ch = 0, 0, 0
-                for r in stats:
-                    c, m, ch = r["conversations"], r["messages"], r["chunks"]
+                for r in platforms:
+                    c = r.get("conversations", 0)
+                    m = r.get("messages", 0)
+                    ch = r.get("chunks", 0)
                     total_c += c
                     total_m += m
                     total_ch += ch
-                    last = r["last_sync"].strftime("%Y-%m-%d %H:%M") if r["last_sync"] else "-"
-                    lines.append(f"| **{r['platform']}** | {c:,} | {m:,} | {ch:,} | {last} |")
+                    raw_sync = r.get("last_sync")
+                    if isinstance(raw_sync, str):
+                        last = raw_sync[:16].replace("T", " ")
+                    elif hasattr(raw_sync, "strftime"):
+                        last = raw_sync.strftime("%Y-%m-%d %H:%M")
+                    else:
+                        last = "-"
+                    lines.append(f"| **{r.get('platform', 'nieznana')}** | {c:,} | {m:,} | {ch:,} | {last} |")
                 lines.append(f"| **RAZEM** | **{total_c:,}** | **{total_m:,}** | **{total_ch:,}** | - |")
+
+                if devices:
+                    lines.append("\n### Urządzenia:\n")
+                    lines.append("| Urządzenie | Konwersacje | Ostatnia Sync |")
+                    lines.append("| :--- | :--- | :--- |")
+                    for d in devices:
+                        raw_d_sync = d.get("last_sync")
+                        if isinstance(raw_d_sync, str):
+                            d_sync = raw_d_sync[:16].replace("T", " ")
+                        elif hasattr(raw_d_sync, "strftime"):
+                            d_sync = raw_d_sync.strftime("%Y-%m-%d %H:%M")
+                        else:
+                            d_sync = "-"
+                        lines.append(f"| **{d.get('device', 'nieznane')}** | {d.get('conversations', 0):,} | {d_sync} |")
+
                 text_out = "\n".join(lines)
 
                 return {

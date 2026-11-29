@@ -13,19 +13,13 @@ function resolveApiBase(): string {
 		const host = window.location.hostname;
 		const port = window.location.port;
 
-		if (
-			port === '80' ||
-			port === '443' ||
-			port === '3001' ||
-			port === '3006' ||
-			host === 'archive'
-		) {
-			return '';
+		// Standalone Vite dev server connecting to local API directly
+		if ((host === 'localhost' || host === '127.0.0.1') && port === '5173') {
+			return 'http://localhost:8080';
 		}
 
-		if (host === 'localhost' || host === '127.0.0.1') {
-			return port === '3001' ? '' : 'http://localhost:8080';
-		}
+		// In all production and reverse-proxied setups (Caddy, SSH tunnels on custom ports like :8088),
+		// always use relative paths so requests go to the current origin and port.
 		return '';
 	}
 	return process.env.LLM_API_URL || 'http://localhost:8080';
